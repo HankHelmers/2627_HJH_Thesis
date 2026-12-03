@@ -1,0 +1,89 @@
+---
+title: "Sample_Origins"
+output: html_document
+---
+
+# Date import 
+
+```{r}
+library(tidyverse)
+
+base_dir <- "/work/williarj/williarj/2627_HJH_Thesis/"
+output_dir <- paste0(base_dir, "data/raw_input/")
+
+all_dataset_file <- paste0(base_dir, "data/raw_input/All_Genotypes_Sample_Info.csv")
+all_garden_dataset_file <- paste0(base_dir, "data/raw_input/All_GARDEN_Sample_Info.csv")
+hybrid_subsample_file <- paste0(base_dir, "data/raw_input/Ebrahimi_5_20_2026_download/sample_info.csv")
+
+all_dataset <- read.csv(all_dataset_file)
+all_garden_dataset <- read.csv(all_garden_dataset_file)
+hybrid_subset <- read.csv(hybrid_subsample_file)
+```
+
+# Data prep
+
+## All genotypes dataset
+```{r}
+all_dataset <- all_dataset %>% rename(LabID = X101392)
+all_dataset <- all_dataset %>% mutate(MatchingID = str_split_i(LabID, "_", 1))
+
+all_dataset <- all_dataset %>% select(MatchingID, LabID, Group, State, latitude_dd, Longitude_dd)
+
+all_dataset <- all_dataset %>% rename(Group_AllData = Group)
+```
+
+## All garden dataset
+
+```{r}
+# Rename ID column
+all_garden_dataset <- all_garden_dataset %>% rename(LabID = X101392)
+
+# Prep matching ids to join on 
+all_garden_dataset <- all_garden_dataset %>% mutate(MatchingID = str_split_i(LabID, "_", 1))
+
+all_garden_dataset <- all_garden_dataset %>% select(MatchingID, LabID, Butternut.genome.., Japanese.walnut.genome.., Group, Garden.says, X.1, plate, Owner)
+
+all_garden_dataset <- all_garden_dataset %>% rename(Origin = X.1)
+all_garden_dataset <- all_garden_dataset %>% rename(Group_AllGarden = Group)
+```
+
+## Hybrid subset
+```{r}
+hybrid_subset <- hybrid_subset %>% mutate(MatchingID = str_split_i(LabID, "_", 1))
+hybrid_subset <- hybrid_subset %>% select(MatchingID, LabID, Butternut, JA, Group)
+hybrid_subset <- hybrid_subset %>% rename(Group_HybridDataset = Group)
+```
+
+# Summary of origins from those we have
+
+```{r}
+origin <- left_join(hybrid_subset, all_garden_dataset, by = "MatchingID")
+origin <- origin %>% select(MatchingID, LabID.x, LabID.y, Group_AllGarden, Group_HybridDataset, everything()) 
+origin <- origin %>% filter(!is.na(Group_AllGarden))
+origin <- origin %>% filter(Origin != "")
+
+origin_test <- origin %>% select(MatchingID, LabID.x, LabID.y, Group_AllGarden, Group_HybridDataset, Origin, Owner)
+
+write.csv(origin_test, paste0(output_dir, "Known_origin_samples.csv"))
+```
+
+# Origin comparison from the ALL Dataset
+
+```{r}
+origin <- left_join(hybrid_subset, all_dataset, by = "MatchingID")
+origin <- origin %>% select(MatchingID, LabID.x, LabID.y, Group_AllData, Group_HybridDataset, everything()) 
+
+origin_test <- origin %>% filter(Group_AllData != Group_HybridDataset)
+```
+
+# Origin comparison from the Seanetal GARDEN Dataset
+Note that not all of the individuals in the hybrid_subset are included here, so this is only a subset.
+
+```{r}
+origin <- left_join(hybrid_subset, all_garden_dataset, by = "MatchingID")
+origin <- origin %>% select(MatchingID, LabID.x, LabID.y, Group_AllGarden, Group_HybridDataset, everything()) 
+
+origin_test <- origin %>% filter(Group_AllGarden != Group_HybridDataset)
+
+write.csv(origin_test, paste0(output_dir, "Mismatch_labels_with_garden.csv"))
+```

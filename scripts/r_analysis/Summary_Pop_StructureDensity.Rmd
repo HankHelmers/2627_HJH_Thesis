@@ -1,0 +1,143 @@
+---
+title: "Summary_Pop_StructureDensity"
+output: html_document
+---
+
+```{r}
+library(tidyverse)
+
+base_dir <- "/work/williarj/williarj/2627_HJH_Thesis/"
+output_dir <- paste0(base_dir, "data/raw_input/")
+figure_folder <- paste0(base_dir, "scripts/r_analysis/Figures/")
+
+# May dataset with putative hybrids added
+with_hybrid_dataset_file <- paste0(base_dir, "data/raw_input/Ebrahimi_5_20_2026_download/sample_info.csv")
+
+with_hybrids <- read.csv(with_hybrid_dataset_file)
+
+with_hybrids <- with_hybrids %>% select(LabID, Butternut, JA, Group) #, everything())
+with_hybrids <- with_hybrids %>% rename(JC = Butternut)
+
+# Sizes
+base_text_size <- 16
+```
+
+# Data prep
+
+```{r}
+with_hybrids_long <- with_hybrids %>%
+   mutate(
+    Group = factor(Group, levels = c("JA", "F1", "BC", "JC")),
+    JC = as.numeric(JC),
+    JA = as.numeric(JA)
+  ) %>%
+  arrange(Group, JC) %>%
+  mutate(ID = factor(LabID, levels = unique(LabID))) %>%
+  pivot_longer(
+    cols = c(JC, JA),
+    names_to = "Pops_Q", # This is the pop label for the q-value specific to that pop; so each
+                         # individual will have two Qs, one for each population (JC and JA)
+    values_to = "Q"
+  )
+```
+
+# Structure plot
+
+```{r}
+
+structure_plot <- ggplot(with_hybrids_long, aes(x = ID, y = Q, fill = Pops_Q)) +
+  geom_col(width = 1, color = "black", linewidth = 0) +
+  facet_grid(
+    ~ Group, 
+    scales = "free_x",  
+    space = "free_x",   
+    switch = "x"        
+  ) +
+  scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
+  scale_x_discrete(expand = c(0, 0)) +
+  scale_fill_manual(
+    values = c("JC" = "#2b5c8f", "JA" = "#d95f02"),
+    labels = c("JC" = "Butternut (JC)", "JA" = "Japanese Walnut (JA)")
+  ) +
+  labs(
+    x = NULL,
+    y = "Ancestry Proportion (Q)",
+    fill = NULL
+  ) +
+  theme_minimal(base_size = base_text_size) +
+  theme(
+    # Hide individual IDs if crowded (remove these two lines if you want IDs shown)
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    
+    # Style the population boxes at the bottom
+    strip.placement = "outside",
+    strip.background = element_rect(fill = "grey95", color = "black", linewidth = 0.6),
+    strip.text.x = element_text(face = "bold", size = 11, margin = margin(t = 5, b = 5)),
+    
+    # Clean up gridlines and spacing
+    panel.grid = element_blank(),
+    panel.spacing.x = unit(0.15, "lines"), # Thin divider gap between population boxes
+    legend.position = "top"
+  )
+
+print(structure_plot)
+
+ggsave(paste0(figure_folder, "structure_source_inds.png"), plot = structure_plot, width = 12, height = 6, dpi = 300)
+```
+
+# Density
+```{r}
+with_hybrids_long_trim <- with_hybrids_long %>% filter(Pops_Q == "JC")
+q_density_plot_all <- ggplot(with_hybrids_long_trim, 
+                         aes(x = Q, fill = Group, color = Group)) +
+  geom_density(aes(y = after_stat(ndensity)), alpha = 0.35, linewidth = 0.7) +
+  #facet_wrap(~ experiment_ID, ncol = 3) +
+
+  scale_x_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2)) + 
+  
+  labs(
+    #title = "Density Distribution of Q-values Across Experiments",
+    x = "Ancestry, Q (1 = JC, 0 = JA)",
+    y = "Normalized Density",
+
+  ) +
+  
+  # Designated colors 
+  # scale_fill_manual(
+  #   values = hybrid_colors,
+  #   limits = hybrid_levels,
+  #   drop = FALSE
+  # ) +
+  # scale_color_manual(
+  #   values = hybrid_colors,
+  #   limits = hybrid_levels,
+  #   drop = FALSE
+  # ) +
+  
+  theme_minimal(base_size = base_text_size) +
+  theme(
+        aspect.ratio = 0.6, 
+   axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      margin = margin(t = 0.5),
+    ),
+
+    axis.title.x = element_text(
+      margin = margin(t = 5)
+    ),
+    
+    strip.text = element_text(face = "bold"),
+    
+    legend.position = "right",
+        panel.grid.minor = element_blank(),
+    panel.grid.major = element_blank()
+  )
+
+print(q_density_plot_all)
+
+ggsave(paste0(figure_folder, "density_q_source_inds.png"), plot = q_density_plot_all, width = 12, height = 6, dpi = 300)
+```
+
+

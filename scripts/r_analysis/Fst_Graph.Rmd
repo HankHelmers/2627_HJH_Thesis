@@ -1,0 +1,65 @@
+---
+title: "Fst_Graph"
+output: html_document
+date: "2026-11-13"
+---
+
+# Read in Fst computations
+
+```{r}
+library(tidyverse)
+library(knitr)
+knitr::opts_chunk$set(warning = FALSE, message = FALSE)
+
+base_dir <- "/work/williarj/williarj/2627_HJH_Thesis/"
+
+fst_df_parent <- read.csv(paste0(base_dir, "data/outputs/summary_fst_at_loci_in_all_loci.csv"))
+fst_df_hybrid <- read.csv(paste0(base_dir, "data/outputs/summary_fst_at_loci_in_hybrid_subset.csv"))
+
+print(summary(fst_df_parent$FST_clean))
+
+```
+
+# Plotting
+
+```{r}
+fst_combined <- bind_rows(
+  fst_df_parent %>% mutate(Group = "All Loci (Parent)"),
+  fst_df_hybrid %>% mutate(Group = "Hybrid Subset")
+)
+
+p_outliers_parent <- mean(fst_df_parent$FST_clean > 0.5, na.rm = TRUE)
+p_outliers_hybrid <- mean(fst_df_hybrid$FST_clean > 0.5, na.rm = TRUE)
+
+cat(sprintf("\nAll Loci - Proportion with FST > 0.5: %.2f%%\n", p_outliers_parent * 100))
+cat(sprintf("Hybrid Subset - Proportion with FST > 0.5: %.2f%%\n", p_outliers_hybrid * 100))
+
+fst_plot <- ggplot(fst_combined, aes(x = FST_clean, fill = Group, color = Group)) +
+  geom_histogram(
+    aes(y = after_stat(count)),
+    bins = 100,
+    position = "identity", # Overlays bars instead of stacking them
+    alpha = 0.45,          # Lower alpha so both layers remain visible
+    color = "white",       # Keeps clean white borders around bars
+    linewidth = 0.2
+  ) +
+  geom_density(
+    fill = NA,             # Prevents density curve from adding extra fill opacity
+    linewidth = 1
+  ) +
+  scale_fill_manual(values = c("All Loci (Parent)" = "#2b8cbe", "Hybrid Subset" = "#e34a33")) +
+  scale_color_manual(values = c("All Loci (Parent)" = "#045a8d", "Hybrid Subset" = "#b30000")) +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "top",
+    legend.title = element_blank()
+  ) +
+  labs(
+    #title = expression(paste("Per-Locus ", F[ST], " Distribution Comparison")),
+    x = expression(F[ST]),
+    y = "Density"
+  ) +
+  scale_x_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.2))
+
+print(fst_plot)
+```

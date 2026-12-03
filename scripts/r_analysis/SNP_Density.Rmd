@@ -1,0 +1,355 @@
+---
+title: "SNP_Density"
+output: html_document
+---
+
+# Datasets
+```{r}
+library(vcfR)
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(patchwork)
+#install.packages("circlize")
+library(circlize)
+
+wd <- "/work/williarj/williarj/2627_HJH_Thesis/"
+
+vcf <- read.vcfR(paste0(wd, "data/raw_input/Ebrahimi_3_3_2026_prepared/renamed_pure_jc_ja.vcf"))
+
+# Retrieve pop ids per individual (JA, JC, JC, ...) in order of inds in VCF
+pop_ids <- read.csv(paste0(wd, "data/raw_input/Ebrahimi_3_3_2026_prepared/pop_ids.csv"))
+pop_vector <- as.factor(pop_ids$Population)
+
+# Other VCFs we may want...
+#with_hybrids_vcf <- paste0(wd,"/data/raw_input/Ebrahimi_5_20_2026_prepared/renamed_samples.vcf")
+#sim_hybrids_vcf <- paste0(wd,"/data/generated_input/experiment_13/boot1/vcf/with_hybrids.vcf.gz")
+```
+
+# Computing Fst/Gst
+```{r}
+# Scaffold x Position into dataframe
+coords <- as.data.frame(getFIX(vcf)) %>%
+  transmute(Scaffold = CHROM, POS = as.numeric(POS)) 
+
+diff_stats <- genetic_diff(vcf, pops = pop_vector, method = "nei")
+
+# Combine physical positions (CHROM, POS) with differentiation stats
+snp_data <- data.frame(
+  Scaffold = getCHROM(vcf),
+  Pos = getPOS(vcf),
+  Gst = diff_stats$Gst,       # Nei's Gst, multi-allelic Fst analog
+  Gst_max = diff_stats$Gprimest, # Standardized G'st
+  Fst = ifelse(diff_stats$Gst < 0, 0, diff_stats$Gst)
+) %>%
+  filter(!is.na(Gst))
+
+# top 1% / 99th percentile of SNPs
+fst_threshold <- quantile(snp_data$Gst, 0.99, na.rm = TRUE)
+
+fst_data <- snp_data %>%
+  filter(!is.na(Fst)) %>%
+  mutate(
+    High_Fst = Fst >= fst_threshold
+  )
+```
+
+# Summarize SNP, Fst  
+
+```{r}
+scaffold_summary <- snp_data %>%
+  group_by(Scaffold) %>%
+  summarize(
+    SNP_Count       = n(),
+    Min_POS         = min(Pos, na.rm = TRUE),
+    Max_POS         = max(Pos, na.rm = TRUE),
+    Span_Mb         = (Max_POS - Min_POS) / 1e6,
+    SNPs_per_Mb     = SNP_Count / Span_Mb,
+    Mean_Fst        = mean(Fst, na.rm = TRUE),
+    Max_Fst         = max(Fst, na.rm = TRUE),
+    High_Fst_Count  = sum(Fst >= fst_threshold, na.rm = TRUE),
+    High_Fst_Positions = paste(Pos[Fst >= fst_threshold], collapse = ", "),
+    .groups = "drop"
+  ) %>% mutate(
+    Scaffold = factor(
+      Scaffold,
+      levels = unique(Scaffold[order(as.numeric(gsub("\\D", "", Scaffold)),
+                                      decreasing = TRUE)])
+    )
+  )
+  #%>%  arrange(desc(High_Fst_Count), desc(SNP_Count))
+
+scaffold_order <- scaffold_summary$Scaffold
+```
+
+# Compute density by windows
+
+```{r}
+window_size <- 100000 # 100 kb windows
+
+snp_density <- coords %>%
+  mutate(Window = floor(POS / window_size) * window_size) %>%
+  group_by(Scaffold, Window) %>%
+  summarise(SNP_Count = n(), .groups = "drop") %>%
+  mutate(
+    Window_End = Window + window_size
+  )
+```
+
+# SNP Density by windows
+```{r}
+# Visualize SNP density across scaffolds
+ggplot(snp_density, aes(x = Window / 1e6, y = SNP_Count)) +
+  geom_col(fill = "steelblue") +
+  facet_wrap(~ Scaffold, scales = "free_x") +
+  labs(
+    x = "Physical Position (Mb)",
+    y = "SNPs per 100 kb"
+  ) +
+  theme_minimal()
+```
+
+# Fst by position, scaffold
+```{r}
+subset_snps <- snp_data %>% filter(snp_data$Fst != 1)
+fst_threshold <- quantile(subset_snps$Gst, 0.95, na.rm = TRUE)
+
+high_fst_snps <- subset_snps %>%
+  filter(!is.na(Fst)) %>%
+  filter(Fst >= fst_threshold)
+
+ggplot(subset_snps, aes(x = Pos / 1e6, y = Fst)) +
+  geom_point(alpha = 0.6, size = 1.2, color = "darkgray") +
+  geom_point(data = high_fst_snps, color = "red", size = 1.5) +
+  geom_smooth(method = "loess", span = 0.2, color = "blue", fill = "lightblue", linewidth = 1) +
+  geom_hline(yintercept = fst_threshold, linetype = "dashed", color = "red") + 
+  geom_hline(yintercept = fst_threshold, linetype = "dashed", color = "red") +
+  facet_wrap(~ Scaffold, scales = "free_x") +
+  labs(
+    x = "Physical Position (Mb)",
+    y = "Fst"
+  ) +
+  theme_minimal()
+```
+
+# Proportion of high Fst SNPs across scaffolds
+
+```{r}
+ggplot(scaffold_summary, aes(y = Scaffold)) + #reorder(Scaffold, High_Fst_Count/SNP_Count))) +
+  geom_col(aes(x = High_Fst_Count/SNP_Count, fill = High_Fst_Count/SNP_Count), width = 0.75) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.25))) +
+  labs(
+    x = "Proportion of SNPs within scaffold that are high Fst",
+    y = "Scaffold"
+  ) +
+  theme_minimal()
+
+
+```
+
+# Faceted summary
+
+```{r}
+long_summary <- scaffold_summary %>%
+  select(Scaffold, Span_Mb, SNP_Count, SNPs_per_Mb, Mean_Fst, High_Fst_Count) %>%
+  pivot_longer(
+    cols = c(Span_Mb, SNP_Count, SNPs_per_Mb, Mean_Fst, High_Fst_Count),
+    names_to = "Metric",
+    values_to = "Value"
+  ) %>%
+  mutate(
+    Scaffold = factor(
+      Scaffold,
+      levels = unique(Scaffold[order(as.numeric(gsub("\\D", "", Scaffold)),
+                                      decreasing = TRUE)])
+    )
+  ) %>%
+  mutate(
+    Metric = factor(
+    Metric,
+    levels = c(
+      "Span_Mb",
+      "SNP_Count",
+      "SNPs_per_Mb",
+      "Mean_Fst",
+      "High_Fst_Count"
+    )
+  )
+)
+
+ggplot(long_summary, aes(x = Value, y = Scaffold, fill = Metric)) +
+  geom_col(show.legend = FALSE) +
+  facet_wrap(~ Metric, scales = "free_x", ncol = 5) +
+  labs(
+    x = "Value",
+    y = "Scaffold"
+  ) +
+  theme_minimal()
+
+```
+
+# Circular plots?
+
+```{r}
+# top 1% / 99th percentile of SNPs
+fst_threshold <- quantile(snp_data$Gst, 0.99, na.rm = TRUE)
+
+fst_data <- snp_data %>%
+  filter(!is.na(Fst)) %>%
+  mutate(
+    High_Fst = Fst >= fst_threshold
+  )
+
+scaffold_colors <- setNames(
+  colorRampPalette(
+    c("steelblue4", "lightsteelblue")
+  )(length(scaffold_order)),
+  scaffold_order
+)
+
+circos.clear()
+
+circos.par(
+  start.degree = 90,
+  gap.after = rep(2, length(scaffold_order)),
+  track.margin = c(0.005, 0.005),
+  cell.padding = c(0, 0, 0, 0)
+)
+
+circos.initialize(
+  factors = factor(
+    scaffold_summary$Scaffold,
+    levels = scaffold_order
+  ),
+  xlim = as.matrix(
+    scaffold_summary %>%
+      select(Min_POS, Max_POS)
+  )
+)
+
+
+# --------------------------------
+# TRACK 1: Scaffold labels
+# --------------------------------
+
+circos.track(
+  ylim = c(0, 1),
+  track.height = 0.08,
+  bg.border = NA,
+  panel.fun = function(x, y) {
+
+    scaffold <- CELL_META$sector.index
+
+    circos.text(
+      CELL_META$xcenter,
+      0.5,
+      scaffold,
+      facing = "clockwise",
+      niceFacing = TRUE,
+      cex = 0.6
+    )
+  }
+)
+
+# --------------------------------
+# TRACK 2: SNP density
+# --------------------------------
+
+max_density <- max(
+  snp_density$SNP_Count,
+  na.rm = TRUE
+)
+
+circos.track(scaffold_summary$Scaffold, y = scaffold_summary$SNP_Count)
+
+circos.trackPlotRegion(
+  ylim = c(0, max_density),
+  track.height = 0.20,
+  bg.border = NA,
+  panel.fun = function(x, y) {
+
+    scaffold <- CELL_META$sector.index
+
+    density_subset <- snp_density %>%
+      filter(Scaffold == scaffold)
+
+    circos.rect(
+      xleft = density_subset$Window,
+      ybottom = 0,
+      xright = density_subset$Window_End,
+      ytop = density_subset$SNP_Count,
+      col = "steelblue",
+      border = NA
+    )
+  }
+)
+
+# --------------------------------
+# TRACK 3: FST
+# --------------------------------
+
+circos.trackPlotRegion(
+  ylim = c(0, 1),
+  track.height = 0.25,
+  bg.border = NA,
+  panel.fun = function(x, y) {
+
+    scaffold <- CELL_META$sector.index
+
+    fst_subset <- fst_data %>%
+      filter(Scaffold == scaffold)
+
+    # All FST values
+    circos.points(
+      fst_subset$Pos,
+      fst_subset$Fst,
+      pch = 16,
+      cex = 0.25,
+      col = adjustcolor("gray30", alpha.f = 0.5)
+    )
+
+    # High FST values
+    high_subset <- fst_subset %>%
+      filter(High_Fst)
+
+    circos.points(
+      high_subset$Pos,
+      high_subset$Fst,
+      pch = 16,
+      cex = 0.4,
+      col = "red"
+    )
+  }
+)
+
+# --------------------------------
+# TRACK 4: High FST indicator
+# --------------------------------
+
+circos.trackPlotRegion(
+  ylim = c(0, 1),
+  track.height = 0.06,
+  bg.border = NA,
+  panel.fun = function(x, y) {
+
+    scaffold <- CELL_META$sector.index
+
+    high_subset <- fst_data %>%
+      filter(
+        Scaffold == scaffold,
+        High_Fst
+      )
+
+    circos.points(
+      high_subset$Pos,
+      rep(0.5, nrow(high_subset)),
+      pch = 16,
+      cex = 0.4,
+      col = "red"
+    )
+  }
+)
+
+circos.clear()
+
+```
