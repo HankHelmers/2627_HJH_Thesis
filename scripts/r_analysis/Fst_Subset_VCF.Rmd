@@ -1,0 +1,18 @@
+# Retrieve the top 10%, 20%, and 30% as vcfs
+
+library(vcfR)
+library(pegas)
+library(tidyverse)
+library(knitr)
+knitr::opts_chunk$set(warning = FALSE, message = FALSE)
+
+base_dir <- "/work/williarj/williarj/2627_HJH_Thesis/"
+pures_dataset <- "data/raw_input/Ebrahimi_3_3_2026_prepared/renamed_pure_jc_ja.vcf"
+
+fst_df_parent <- read.csv(paste0(base_dir, "data/outputs/summary_fst_at_loci_in_all_loci.csv"))
+fst_df_hybrid <- read.csv(paste0(base_dir, "data/outputs/summary_fst_at_loci_in_hybrid_subset.csv"))
+
+
+
+# Load your 66,000 loci VCF
+vcf <- read.vcfR((paste0(base_dir, pures_dataset)))
